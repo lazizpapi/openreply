@@ -33,6 +33,7 @@ import {
   getRecentMediaComments,
   getUserMedia,
   MetaApiError,
+  RateLimitError,
   type InstagramComment,
 } from "@/lib/instagram/provider";
 import {
@@ -49,6 +50,21 @@ const LOOKBACK_HOURS = Number(process.env.COMMENT_POLL_LOOKBACK_HOURS ?? 72);
 const MAX_NEW_PER_SWEEP = Number(process.env.COMMENT_POLL_MAX_PER_SWEEP ?? 30);
 // For "any post" campaigns, how many recent posts to scan.
 const RECENT_MEDIA_LIMIT = 10;
+// The sweep's comment reads draw on the same Meta app request budget as the
+// DMs. Once Meta answers "(#4) Application request limit reached", every
+// further read keeps the app over the limit and button taps go unanswered for
+// hours, so the sweep stands down until the budget recovers.
+const RATE_LIMIT_PAUSE_MS = 30 * 60_000;
+let pausedUntil = 0;
+
+/** Skip comment sweeps for a while: Meta says the app is over its limit. */
+export function pauseCommentSweeps(now = Date.now()): void {
+  pausedUntil = Math.max(pausedUntil, now + RATE_LIMIT_PAUSE_MS);
+}
+
+export function commentSweepsPaused(now = Date.now()): boolean {
+  return now < pausedUntil;
+}
 
 interface SweepStat {
   campaign: string;
@@ -68,6 +84,7 @@ function errMessage(error: unknown): string {
 
 /** One reconciliation pass across every active campaign. */
 export async function reconcileComments(): Promise<void> {
+  if (commentSweepsPaused()) return;
   const automations = await prisma.automation.findMany({
     where: { isActive: true },
     select: {
@@ -98,6 +115,7 @@ export async function reconcileComments(): Promise<void> {
   const tokenCache = new Map<string, InstagramContext | null>();
 
   for (const automation of automations) {
+    if (commentSweepsPaused()) break;
     const stat = await sweepCampaign({
       automation: automation,
       sinceMs: sinceMs,
@@ -184,6 +202,7 @@ async function sweepCampaign({
       });
       mediaIds.push(...media.map((m) => m.id));
     } catch (error) {
+      if (error instanceof RateLimitError) pauseCommentSweeps();
       stat.errors.push(`Media list: ${errMessage(error)}`);
     }
   }
@@ -201,6 +220,10 @@ async function sweepCampaign({
       });
     } catch (error) {
       stat.errors.push(`Comments ${mediaId}: ${errMessage(error)}`);
+      if (error instanceof RateLimitError) {
+        pauseCommentSweeps();
+        break;
+      }
       continue;
     }
 

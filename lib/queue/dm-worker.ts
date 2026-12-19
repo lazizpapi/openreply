@@ -28,6 +28,7 @@ import {
   type ProcessFollowUpJob,
 } from "./client";
 import { prisma } from "@/lib/db/client";
+import { pauseCommentSweeps } from "@/lib/polling/comment-reconciler";
 import {
   MetaApiError,
   RateLimitError,
@@ -1588,6 +1589,8 @@ async function processJob(job: Job<DmQueueJob>): Promise<void> {
     // format across every UnrecoverableError thrown from this worker.
     if (isDeliveryUnconfirmed(error))
       throw new UnrecoverableError(formatError(error));
+    // Leave the app's Meta request budget to DMs until the limit lifts.
+    if (error instanceof RateLimitError) pauseCommentSweeps();
     // Tries past the default are reserved for waiting out a Meta rate limit.
     if (
       !(error instanceof RateLimitError) &&

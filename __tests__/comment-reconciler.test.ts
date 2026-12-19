@@ -33,8 +33,10 @@ vi.mock("@/lib/db/client", () => ({ prisma: mockPrisma }));
 
 import {
   adMediaFor,
+  commentSweepsPaused,
   reconcileComments,
 } from "../lib/polling/comment-reconciler";
+import { RateLimitError } from "@/lib/meta/client";
 
 const POST = "18023946917554990";
 const AD = "17899788633163100";
@@ -135,4 +137,18 @@ describe("comment polling does not recreate unsafe sends", () => {
         expect(data.commentId).toBe("new");
     },
   );
+
+  // Last in the file: the pause it triggers is module state.
+  it("stops sweeping for a while once Meta says the app is over its limit", async () => {
+    readComments.mockReset().mockRejectedValue(
+      new RateLimitError("(#4) Application request limit reached", undefined, undefined, 4),
+    );
+    await reconcileComments();
+    expect(readComments).toHaveBeenCalledTimes(1);
+    expect(commentSweepsPaused()).toBe(true);
+
+    await reconcileComments();
+    expect(readComments).toHaveBeenCalledTimes(1);
+    expect(commentSweepsPaused(Date.now() + 31 * 60_000)).toBe(false);
+  });
 });
