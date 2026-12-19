@@ -20,6 +20,7 @@ import {
   MESSAGE_JOB_NAME,
   POSTBACK_JOB_NAME,
   FOLLOWUP_JOB_NAME,
+  DEFAULT_JOB_ATTEMPTS,
   type DmQueueJob,
   type ProcessCommentJob,
   type ProcessMessageJob,
@@ -1586,6 +1587,12 @@ async function processJob(job: Job<DmQueueJob>): Promise<void> {
     // Error subclasses, but keep using formatError() for a consistent message
     // format across every UnrecoverableError thrown from this worker.
     if (isDeliveryUnconfirmed(error))
+      throw new UnrecoverableError(formatError(error));
+    // Tries past the default are reserved for waiting out a Meta rate limit.
+    if (
+      !(error instanceof RateLimitError) &&
+      job.attemptsMade + 1 >= DEFAULT_JOB_ATTEMPTS
+    )
       throw new UnrecoverableError(formatError(error));
     throw error;
   }

@@ -165,6 +165,7 @@ vi.mock("@/lib/queue/client", () => ({
   MESSAGE_JOB_NAME: "process-message",
   AI_REPLY_JOB_NAME: "ai-reply",
   AI_ECHO_JOB_NAME: "ai-echo",
+  DEFAULT_JOB_ATTEMPTS: 3,
 }));
 
 vi.mock("bullmq", () => {
@@ -183,7 +184,7 @@ vi.mock("bullmq", () => {
   };
 });
 
-import { MetaApiError, RateLimitError } from "@/lib/meta/client";
+import { MetaApiError, RateLimitError, TokenExpiredError } from "@/lib/meta/client";
 import { createDMWorker } from "../lib/queue/dm-worker";
 import { deleteExpiredAiMessages } from "@/lib/ai/assistant";
 import { POST as inboxReply } from "@/app/api/instagram/conversations/route";
@@ -562,6 +563,18 @@ describe("DM Worker — Full Pipeline", () => {
         errorMessage: "API Error",
       }),
     });
+  });
+
+  it("keeps retrying past the default attempts only while Meta rate-limits", async () => {
+    mockSendPrivateReply.mockRejectedValue(new RateLimitError("(#4) Application request limit reached"));
+    await expect(
+      getProcessor()({ ...createMockJob(), attemptsMade: 3 })
+    ).rejects.toMatchObject({ name: "RateLimitError" });
+
+    mockSendPrivateReply.mockRejectedValue(new TokenExpiredError("expired"));
+    await expect(
+      getProcessor()({ ...createMockJob(), attemptsMade: 2 })
+    ).rejects.toMatchObject({ name: "UnrecoverableError" });
   });
 
   it("should handle missing access token", async () => {

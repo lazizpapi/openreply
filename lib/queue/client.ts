@@ -110,6 +110,15 @@ export const MESSAGE_JOB_NAME = "process-message";
 export const AI_REPLY_JOB_NAME = "ai-reply";
 export const AI_ECHO_JOB_NAME = "ai-echo";
 
+// Retries for any job that fails with something other than a Meta rate limit.
+export const DEFAULT_JOB_ATTEMPTS = 3;
+// A button tap gets more retries, used only while Meta answers "(#4) Application
+// request limit reached". That throttle can last two hours, and three tries
+// (about 20 minutes) gave up on the tap long before it lifted, so the person
+// who tapped never got the link. Six tries span about 2.5 hours (see
+// BACKOFF_DELAYS in the worker).
+export const POSTBACK_JOB_ATTEMPTS = 6;
+
 let dmQueue: Queue<DmQueueJob> | null = null;
 
 export function getDMQueue(): Queue<DmQueueJob> {
@@ -125,7 +134,7 @@ export function getDMQueue(): Queue<DmQueueJob> {
         // failure (e.g. an Instagram rate-limit window) has passed. Failure
         // detail is still preserved in DmLog.
         removeOnFail: { age: 300, count: 2000 },
-        attempts: 3,
+        attempts: DEFAULT_JOB_ATTEMPTS,
         backoff: {
           type: "custom",
         },

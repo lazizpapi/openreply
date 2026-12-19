@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db/client';
-import { AI_ECHO_JOB_NAME, getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_NAME } from '@/lib/queue/client';
+import { AI_ECHO_JOB_NAME, getDMQueue, MESSAGE_JOB_NAME, POSTBACK_JOB_ATTEMPTS, POSTBACK_JOB_NAME } from '@/lib/queue/client';
 import { parseCommentEvents, parseEchoEvents, parseMessageEvents, parsePostbackEvents, parseReadEvents } from '@/lib/meta/webhook';
 import { Prisma, type InstagramProvider } from '@/app/generated/prisma/client';
 
@@ -83,6 +83,7 @@ export async function processInstagramWebhook({ payload: incoming, provider, wor
           mid: event.mid,
         },
         {
+          attempts: POSTBACK_JOB_ATTEMPTS,
           // BullMQ forbids ":" in custom job ids, and the payload is
           // "reveal:<id>", so build with underscores and strip any colons.
           jobId: `postback_${event.instagramAccountId}_${event.userId}_${(
