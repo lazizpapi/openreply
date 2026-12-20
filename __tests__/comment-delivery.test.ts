@@ -127,6 +127,24 @@ describe.skipIf(!databaseUrl)("durable comment delivery on Postgres", () => {
         .attempts,
     ).toBe(3);
   });
+  it("keeps claiming after attempts that only hit Meta's app rate limit", async () => {
+    const row = await seed("rate-limited");
+    await state.db.dmLog.update({
+      where: { id: row.id },
+      data: {
+        attempts: 3,
+        status: "FAILED",
+        errorMessage: "RateLimitError 4: (#4) Application request limit reached",
+      },
+    });
+    expect(
+      await claimCommentDelivery("automation", "rate-limited", "dm"),
+    ).toBe(true);
+    // The claim clears the error, so a second concurrent claim still loses.
+    expect(
+      await claimCommentDelivery("automation", "rate-limited", "dm"),
+    ).toBe(false);
+  });
   it("claims public replies independently and never repeats a confirmed send", async () => {
     const row = await seed("public");
     expect(await claimCommentDelivery("automation", "public", "public")).toBe(

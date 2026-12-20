@@ -138,6 +138,24 @@ describe("comment polling does not recreate unsafe sends", () => {
     },
   );
 
+  it("retries a comment whose attempts all hit Meta's app rate limit", async () => {
+    mockPrisma.dmLog.findMany.mockResolvedValue([
+      {
+        commentId: "old",
+        publicReplySentAt: new Date(),
+        status: "FAILED",
+        attempts: 3,
+        dmDeliveryUnconfirmed: false,
+        errorMessage: "RateLimitError 4: (#4) Application request limit reached",
+      },
+    ]);
+    await reconcileComments();
+    expect(queueAdd.mock.calls.map(([, data]) => data.commentId).sort()).toEqual([
+      "new",
+      "old",
+    ]);
+  });
+
   // Last in the file: the pause it triggers is module state.
   it("stops sweeping for a while once Meta says the app is over its limit", async () => {
     readComments.mockReset().mockRejectedValue(

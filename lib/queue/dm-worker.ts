@@ -4,7 +4,7 @@ import {
   isConfirmedSendRejection,
   isDeliveryUnconfirmed,
 } from "@/lib/instagram/delivery-errors";
-import { claimCommentDelivery, MAX_COMMENT_SEND_ATTEMPTS } from "./comment-delivery";
+import { claimCommentDelivery, hasCommentSendBudget } from "./comment-delivery";
 import { sendNudge } from "./nudge";
 import { handleAiMessage, processAiEcho, processAiReply } from "@/lib/ai/assistant";
 import { clearPendingButton } from "@/lib/instagram/bot-sends";
@@ -364,7 +364,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     const alreadyDmd = existingLog?.status === "SENT";
     const alreadyPublicReplied = Boolean(existingLog?.publicReplySentAt);
     const needsDm = !alreadyDmd && !existingLog?.dmDeliveryUnconfirmed &&
-      (existingLog?.attempts ?? 0) < MAX_COMMENT_SEND_ATTEMPTS;
+      (!existingLog || hasCommentSendBudget(existingLog));
 
     // Skip only when there is genuinely nothing left to do. A comment whose DM
     // already sent but whose public reply never posted (e.g. it hit a rate
