@@ -138,7 +138,39 @@ describe("comment polling does not recreate unsafe sends", () => {
     },
   );
 
+  it("leaves an owner-replied comment alone when no DM is owed", async () => {
+    readComments.mockResolvedValue([
+      {
+        id: "answered",
+        text: "AI",
+        from: { id: "reader" },
+        timestamp: new Date().toISOString(),
+        replies: { data: [{ from: { id: "owner" } }] },
+      },
+    ]);
+    mockPrisma.dmLog.findMany.mockResolvedValue([]);
+    await reconcileComments();
+    expect(queueAdd).not.toHaveBeenCalled();
+  });
+
   it("retries a comment whose attempts all hit Meta's app rate limit", async () => {
+    // The public reply posted while the DM was rate-limited, so the comment
+    // already shows the owner's reply on Instagram.
+    readComments.mockResolvedValue([
+      {
+        id: "old",
+        text: "AI",
+        from: { id: "reader" },
+        timestamp: new Date().toISOString(),
+        replies: { data: [{ from: { id: "owner" } }] },
+      },
+      {
+        id: "new",
+        text: "AI",
+        from: { id: "another-reader" },
+        timestamp: new Date().toISOString(),
+      },
+    ]);
     mockPrisma.dmLog.findMany.mockResolvedValue([
       {
         commentId: "old",

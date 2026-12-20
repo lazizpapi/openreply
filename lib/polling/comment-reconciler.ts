@@ -10,7 +10,8 @@
  * that campaign's post, only at recent comments, and acts on a comment ONLY when
  * both are true:
  *   1. the comment matches the campaign keyword, and
- *   2. the account owner has not already replied to it.
+ *   2. the account owner has not already replied to it, unless our own log
+ *      says its DM is still owed (a rate-limited DM after a posted reply).
  * The reply check reads the comment's actual replies on Instagram, so a comment
  * you (or the tool) already answered is skipped — the poll never re-touches
  * handled comments. Each sweep is capped so it can never flood the comment API
@@ -227,9 +228,9 @@ async function sweepCampaign({
       continue;
     }
 
-    // Keep only comments that (a) aren't the account's own, (b) match the
-    // keyword, and (c) have no reply from the account owner yet.
-    const needsAction = comments.filter((c) => {
+    // Keep only comments that (a) aren't the account's own and (b) match the
+    // keyword. Whether the owner already replied is decided below, with the log.
+    const matchedComments = comments.filter((c) => {
       const authorId = c.from?.id;
       if (!authorId || authorId === account.instagramId) return false;
 
@@ -240,19 +241,12 @@ async function sweepCampaign({
             automation.keywords,
             automation.wholeWordMatch
           ).matched;
-      if (!matched) return false;
-      stat.matched += 1;
-
-      const ownerReplied = (c.replies?.data ?? []).some(
-        (r) => r.from?.id === account.instagramId
-      );
-      if (ownerReplied) {
-        stat.alreadyReplied += 1;
-        return false;
-      }
-      return true;
+      if (matched) stat.matched += 1;
+      return matched;
     });
-    if (needsAction.length === 0) continue;
+    if (matchedComments.length === 0) continue;
+    const ownerReplied = (c: InstagramComment) =>
+      (c.replies?.data ?? []).some((r) => r.from?.id === account.instagramId);
 
     // Second guard against races: skip comments this campaign has already fully
     // handled. "Fully handled" depends on the campaign: if it posts a public
@@ -263,7 +257,7 @@ async function sweepCampaign({
     const logs = await prisma.dmLog.findMany({
       where: {
         automationId: automation.id,
-        commentId: { in: needsAction.map((c) => c.id) },
+        commentId: { in: matchedComments.map((c) => c.id) },
       },
       select: {
         commentId: true, status: true, attempts: true, errorMessage: true,
@@ -271,18 +265,30 @@ async function sweepCampaign({
         publicReplyDeliveryUnconfirmed: true,
       },
     });
-    const handledSet = new Set(logs.filter((log) => {
-      const dmStopped = log.status === "SENT" || log.status === "SKIPPED_PLAN_LIMIT" ||
-        log.dmDeliveryUnconfirmed || !hasCommentSendBudget(log) ||
-        (log.status === "FAILED" && hasLegacyUnconfirmedDelivery(log.errorMessage));
+    const dmStopped = (log: (typeof logs)[number]) =>
+      log.status === "SENT" || log.status === "SKIPPED_PLAN_LIMIT" ||
+      log.dmDeliveryUnconfirmed || !hasCommentSendBudget(log) ||
+      (log.status === "FAILED" && hasLegacyUnconfirmedDelivery(log.errorMessage));
+    const logByComment = new Map(logs.map((log) => [log.commentId, log]));
+    const needsWork = (c: InstagramComment) => {
+      const log = logByComment.get(c.id);
+      // An owner reply usually means the comment was answered, by hand or by
+      // this campaign's public reply. Only our own log can say the DM is still
+      // owed: the public reply posts even when Meta rate-limits the DM.
+      if (ownerReplied(c)) {
+        const dmOwed = Boolean(log) && !dmStopped(log!);
+        if (!dmOwed) stat.alreadyReplied += 1;
+        return dmOwed;
+      }
+      if (!log) return true;
       const replyStopped = !automation.publicReplyEnabled ||
         log.publicReplySentAt || log.publicReplyDeliveryUnconfirmed;
-      return dmStopped && replyStopped;
-    }).map((log) => log.commentId));
+      return !(dmStopped(log) && replyStopped);
+    };
 
     // Oldest first, so whoever commented earliest gets answered first, capped.
-    const fresh = needsAction
-      .filter((c) => !handledSet.has(c.id))
+    const fresh = matchedComments
+      .filter(needsWork)
       .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
       .slice(0, MAX_NEW_PER_SWEEP);
 
