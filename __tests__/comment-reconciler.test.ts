@@ -223,6 +223,54 @@ describe("comment polling does not recreate unsafe sends", () => {
     expect(queueAdd.mock.calls.map(([, data]) => data.commentId)).toEqual(["old"]);
   });
 
+  describe("owed DMs whose comment Instagram no longer lists", () => {
+    const RATE_LIMIT = "RateLimitError 4: (#4) Application request limit reached";
+    const owedLog = (commentId: string, extra: Record<string, unknown> = {}) => ({
+      commentId,
+      commentText: "AI",
+      commenterId: `reader-${commentId}`,
+      commenterName: `name-${commentId}`,
+      status: "FAILED",
+      attempts: 3,
+      dmDeliveryUnconfirmed: false,
+      errorMessage: RATE_LIMIT,
+      ...extra,
+    });
+
+    beforeEach(() => {
+      readComments.mockResolvedValue([
+        { id: "new", text: "AI", from: { id: "another-reader" }, timestamp: new Date().toISOString() },
+      ]);
+    });
+
+    it("retries them straight from the log", async () => {
+      mockPrisma.dmLog.findMany
+        .mockResolvedValueOnce([]) // logs of the listed comments
+        .mockResolvedValueOnce([owedLog("hidden")]); // owed logs not listed
+      await reconcileComments();
+      const hidden = queueAdd.mock.calls.find(([, d]) => d.commentId === "hidden");
+      expect(hidden?.[1]).toMatchObject({
+        commentId: "hidden",
+        commenterId: "reader-hidden",
+        commenterName: "name-hidden",
+        commentText: "AI",
+        mediaId: POST,
+        source: "POLLING",
+      });
+    });
+
+    it("never re-enqueues a listed comment or one whose send budget is spent", async () => {
+      mockPrisma.dmLog.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          owedLog("new"),
+          owedLog("spent", { errorMessage: "MetaApiError 100: comment deleted" }),
+        ]);
+      await reconcileComments();
+      expect(queueAdd.mock.calls.map(([, d]) => d.commentId)).toEqual(["new"]);
+    });
+  });
+
   // Last in the file: the pause it triggers is module state.
   it("stops sweeping for a while once Meta says the app is over its limit", async () => {
     readComments.mockReset().mockRejectedValue(

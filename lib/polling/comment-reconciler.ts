@@ -213,6 +213,7 @@ async function sweepCampaign({
   if (mediaIds.length === 0) return stat;
 
   const queue = getDMQueue();
+  const listed = new Set<string>();
 
   for (const mediaId of mediaIds) {
     let comments: InstagramComment[];
@@ -230,6 +231,7 @@ async function sweepCampaign({
       }
       continue;
     }
+    for (const c of comments) listed.add(c.id);
 
     // Keep only comments that (a) aren't the account's own and (b) match the
     // keyword. Whether the owner already replied is decided below, with the log.
@@ -317,6 +319,44 @@ async function sweepCampaign({
           automation.postId && mediaId !== automation.postId
             ? automation.postId
             : undefined,
+        source: "POLLING",
+      });
+      stat.enqueued += 1;
+    }
+  }
+
+  // Instagram's comment list leaves out comments its Hidden Words / spam filter
+  // caught, so a DM this campaign already owes for one would never be retried.
+  // The log has everything the worker needs, so retry those straight from it.
+  // Only after every read succeeded, and only for post-bound campaigns: the
+  // worker finds the campaign by the post id, which any-post logs don't carry.
+  if (automation.postId && stat.errors.length === 0 && !commentSweepsPaused()) {
+    const owed = await prisma.dmLog.findMany({
+      where: {
+        automationId: automation.id,
+        createdAt: { gte: new Date(sinceMs) },
+        commentId: { notIn: [...listed] },
+        status: { in: ["FAILED", "SKIPPED_RATE_LIMIT"] },
+        dmDeliveryUnconfirmed: false,
+      },
+      select: {
+        commentId: true, commentText: true, commenterId: true,
+        commenterName: true, status: true, attempts: true, errorMessage: true,
+      },
+      orderBy: { createdAt: "asc" },
+      take: MAX_NEW_PER_SWEEP,
+    });
+    for (const log of owed) {
+      if (listed.has(log.commentId) || !hasCommentSendBudget(log)) continue;
+      if (log.status === "FAILED" && hasLegacyUnconfirmedDelivery(log.errorMessage)) continue;
+      await queue.add("process-comment", {
+        instagramAccountId: account.instagramId,
+        accountConnectionId: account.id,
+        commentId: log.commentId,
+        commentText: log.commentText,
+        commenterId: log.commenterId,
+        commenterName: log.commenterName ?? undefined,
+        mediaId: automation.postId,
         source: "POLLING",
       });
       stat.enqueued += 1;
