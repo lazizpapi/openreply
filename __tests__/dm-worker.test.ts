@@ -448,6 +448,23 @@ describe("DM Worker — Full Pipeline", () => {
     expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
   });
 
+  it("retries an owed DM even when the campaign's keywords changed since", async () => {
+    mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
+    mockPrisma.dmLog.findUnique.mockResolvedValue({
+      id: "existing_log",
+      status: "FAILED",
+      attempts: 3,
+      matchedKeyword: "cladu",
+      dmDeliveryUnconfirmed: false,
+      publicReplySentAt: new Date(),
+      errorMessage: "RateLimitError 4: (#4) Application request limit reached",
+    });
+
+    await getProcessor()(createMockJob());
+
+    expect(mockSendPrivateReply).toHaveBeenCalled();
+  });
+
   describe("retry-only campaigns", () => {
     beforeEach(() => {
       process.env.COMMENT_RETRY_ONLY_CAMPAIGN_IDS = "other_campaign, auto_789";

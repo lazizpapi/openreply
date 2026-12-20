@@ -259,6 +259,15 @@ describe("comment polling does not recreate unsafe sends", () => {
       });
     });
 
+    it("retries a listed comment the campaign's current keywords no longer match", async () => {
+      readComments.mockResolvedValue([
+        { id: "renamed", text: "Cladu", from: { id: "reader-renamed" }, timestamp: new Date().toISOString() },
+      ]);
+      mockPrisma.dmLog.findMany.mockResolvedValue([owedLog("renamed", { commentText: "Cladu" })]);
+      await reconcileComments();
+      expect(queueAdd.mock.calls.map(([, d]) => d.commentId)).toEqual(["renamed"]);
+    });
+
     it("never re-enqueues a listed comment or one whose send budget is spent", async () => {
       mockPrisma.dmLog.findMany
         .mockResolvedValueOnce([])

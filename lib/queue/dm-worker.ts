@@ -335,19 +335,6 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   });
 
   for (const automation of automations) {
-    // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
-    const matchResult = automation.matchAnyWord
-      ? { matched: true, matchedKeyword: null }
-      : matchKeywords(
-          commentText,
-          automation.keywords,
-          automation.wholeWordMatch
-        );
-
-    if (!matchResult.matched) {
-      continue;
-    }
-
     const existingLog = await prisma.dmLog.findUnique({
       where: {
         automationId_commentId: {
@@ -356,6 +343,23 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         },
       },
     });
+
+    // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
+    // A logged comment already matched when it arrived, so a retry still goes
+    // out after the campaign's keywords or match mode change.
+    const matchResult = existingLog
+      ? { matched: true, matchedKeyword: existingLog.matchedKeyword }
+      : automation.matchAnyWord
+        ? { matched: true, matchedKeyword: null }
+        : matchKeywords(
+            commentText,
+            automation.keywords,
+            automation.wholeWordMatch
+          );
+
+    if (!matchResult.matched) {
+      continue;
+    }
 
     if (!existingLog && isRetryOnlyCampaign(automation.id)) continue;
 

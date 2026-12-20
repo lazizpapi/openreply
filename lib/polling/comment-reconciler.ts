@@ -231,8 +231,6 @@ async function sweepCampaign({
       }
       continue;
     }
-    for (const c of comments) listed.add(c.id);
-
     // Keep only comments that (a) aren't the account's own and (b) match the
     // keyword. Whether the owner already replied is decided below, with the log.
     const matchedComments = comments.filter((c) => {
@@ -249,6 +247,9 @@ async function sweepCampaign({
       if (matched) stat.matched += 1;
       return matched;
     });
+    // Only these are handled here; an owed one the keywords no longer match is
+    // left to the retry from the log below.
+    for (const c of matchedComments) listed.add(c.id);
     if (matchedComments.length === 0) continue;
     const ownerReplied = (c: InstagramComment) =>
       (c.replies?.data ?? []).some((r) => r.from?.id === account.instagramId);
