@@ -448,6 +448,38 @@ describe("DM Worker — Full Pipeline", () => {
     expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
   });
 
+  describe("retry-only campaigns", () => {
+    beforeEach(() => {
+      process.env.COMMENT_RETRY_ONLY_CAMPAIGN_IDS = "other_campaign, auto_789";
+    });
+    afterEach(() => {
+      delete process.env.COMMENT_RETRY_ONLY_CAMPAIGN_IDS;
+    });
+
+    it("ignores a comment this campaign has never handled", async () => {
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReply).not.toHaveBeenCalled();
+      expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
+      expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+    });
+
+    it("still retries a DM Meta's rate limit left owed", async () => {
+      mockPrisma.dmLog.findUnique.mockResolvedValue({
+        id: "existing_log",
+        status: "FAILED",
+        attempts: 3,
+        dmDeliveryUnconfirmed: false,
+        publicReplySentAt: new Date(),
+        errorMessage: "RateLimitError 4: (#4) Application request limit reached",
+      });
+
+      await getProcessor()(createMockJob());
+
+      expect(mockSendPrivateReply).toHaveBeenCalled();
+    });
+  });
+
   it("should skip duplicate comments already sent", async () => {
     mockPrisma.dmLog.findUnique.mockResolvedValue({
       id: "existing_log",

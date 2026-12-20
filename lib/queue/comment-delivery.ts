@@ -20,6 +20,17 @@ export function hasCommentSendBudget(log: {
   );
 }
 
+// Campaigns listed in COMMENT_RETRY_ONLY_CAMPAIGN_IDS (comma-separated ids) only
+// finish comments they already logged and ignore new ones, so a campaign whose
+// post another tool now answers can drain its owed DMs without double-sending.
+// shortcut: env list read per call, set on the worker; upgrade to a campaign
+// toggle if this is needed again.
+export function isRetryOnlyCampaign(automationId: string): boolean {
+  return (process.env.COMMENT_RETRY_ONLY_CAMPAIGN_IDS ?? "")
+    .split(",")
+    .some((id) => id.trim() === automationId);
+}
+
 // A durable, atomic claim precedes the external side effect. If the process
 // crashes or the final log write fails, an uncertain send must not be repeated.
 export async function claimCommentDelivery(

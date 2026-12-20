@@ -188,6 +188,41 @@ describe("comment polling does not recreate unsafe sends", () => {
     ]);
   });
 
+  it("only retries owed DMs for a retry-only campaign, never new comments", async () => {
+    process.env.COMMENT_RETRY_ONLY_CAMPAIGN_IDS = "campaign";
+    readComments.mockResolvedValue([
+      {
+        id: "old",
+        text: "AI",
+        from: { id: "reader" },
+        timestamp: new Date().toISOString(),
+        replies: { data: [{ from: { id: "owner" } }] },
+      },
+      {
+        id: "new",
+        text: "AI",
+        from: { id: "another-reader" },
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    mockPrisma.dmLog.findMany.mockResolvedValue([
+      {
+        commentId: "old",
+        publicReplySentAt: new Date(),
+        status: "FAILED",
+        attempts: 3,
+        dmDeliveryUnconfirmed: false,
+        errorMessage: "RateLimitError 4: (#4) Application request limit reached",
+      },
+    ]);
+    try {
+      await reconcileComments();
+    } finally {
+      delete process.env.COMMENT_RETRY_ONLY_CAMPAIGN_IDS;
+    }
+    expect(queueAdd.mock.calls.map(([, data]) => data.commentId)).toEqual(["old"]);
+  });
+
   // Last in the file: the pause it triggers is module state.
   it("stops sweeping for a while once Meta says the app is over its limit", async () => {
     readComments.mockReset().mockRejectedValue(

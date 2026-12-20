@@ -26,7 +26,10 @@
  * filter on the account to widen results.
  */
 
-import { hasCommentSendBudget } from "@/lib/queue/comment-delivery";
+import {
+  hasCommentSendBudget,
+  isRetryOnlyCampaign,
+} from "@/lib/queue/comment-delivery";
 import { hasLegacyUnconfirmedDelivery } from "@/lib/instagram/delivery-errors";
 import { prisma } from "@/lib/db/client";
 import { getDMQueue } from "@/lib/queue/client";
@@ -280,7 +283,7 @@ async function sweepCampaign({
         if (!dmOwed) stat.alreadyReplied += 1;
         return dmOwed;
       }
-      if (!log) return true;
+      if (!log) return !isRetryOnlyCampaign(automation.id);
       const replyStopped = !automation.publicReplyEnabled ||
         log.publicReplySentAt || log.publicReplyDeliveryUnconfirmed;
       return !(dmStopped(log) && replyStopped);

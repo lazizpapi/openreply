@@ -4,7 +4,11 @@ import {
   isConfirmedSendRejection,
   isDeliveryUnconfirmed,
 } from "@/lib/instagram/delivery-errors";
-import { claimCommentDelivery, hasCommentSendBudget } from "./comment-delivery";
+import {
+  claimCommentDelivery,
+  hasCommentSendBudget,
+  isRetryOnlyCampaign,
+} from "./comment-delivery";
 import { sendNudge } from "./nudge";
 import { handleAiMessage, processAiEcho, processAiReply } from "@/lib/ai/assistant";
 import { clearPendingButton } from "@/lib/instagram/bot-sends";
@@ -352,6 +356,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         },
       },
     });
+
+    if (!existingLog && isRetryOnlyCampaign(automation.id)) continue;
 
     if (existingLog?.status === "FAILED" && hasLegacyUnconfirmedDelivery(existingLog.errorMessage)) {
       await prisma.dmLog.update({
